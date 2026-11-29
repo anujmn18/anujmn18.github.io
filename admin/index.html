@@ -105,6 +105,11 @@
   .hide { display: none !important; }
   .spaced > * + * { margin-top: 14px; }
   .empty { text-align: center; color: var(--muted); padding: 30px 0; }
+  .prize-row { display: grid; grid-template-columns: 74px 74px 1fr 64px auto auto; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  .prize-row + .prize-row { margin-top: 8px; }
+  .prize-row img, .prize-row .noimg { width: 56px; height: 56px; border-radius: 10px; object-fit: contain; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); font-size: 11px; text-align: center; }
+  .prize-thumb { width: 34px; height: 34px; border-radius: 8px; object-fit: contain; vertical-align: middle; margin-right: 8px; background: var(--soft); }
+  @media (max-width: 560px) { .prize-row { grid-template-columns: 60px 60px 1fr; } }
   @media (max-width: 560px) { h1 { font-size: 21px; } .card { padding: 14px; } .scroll { margin: 0 -14px; padding: 0 14px; } .who { display: none; } }
 </style>
 </head>
@@ -286,19 +291,62 @@
       '<div><label class="f">Starts</label><input type="datetime-local" id="fStart" value="' + localInput(c ? c.starts_at : null) + '"></div>' +
       '<div><label class="f">Length (days)</label><input type="number" id="fDays" min="1" max="60" value="' + d + '"><div class="hint" id="fEnd"></div></div>' +
       '<div><label class="f">Winners (top how many)</label><input type="number" id="fWin" min="1" max="100" value="' + (c ? c.winners : 7) + '"></div>' +
-      '<div><label class="f">Prize</label><input type="text" id="fPrize" maxlength="24" value="' + esc(c ? c.prize : 'T-SHIRT + CAP') + '"><div class="hint">Shown in the game: "TOP 7 WIN T-SHIRT + CAP".</div></div>' +
+      '<div><label class="f">Prize</label><input type="text" id="fPrize" maxlength="24" value="' + esc(c ? c.prize : 'T-SHIRT + CAP') + '"><div class="hint">For every winner when there are no prizes by rank below.</div></div>' +
       '<div><label class="f">Status</label><select id="fStatus"><option value="live">Live (counts scores)</option><option value="draft">Draft (hidden)</option><option value="ended">Ended (stop now)</option></select></div>' +
+      '<div class="full"><label class="f">Prizes by rank</label><div class="hint" style="margin:-2px 0 8px">Each row gives a prize (and its photo) to one rank or a range, e.g. 4 to 7. The game shows it next to those ranks. With rows here, the number of winners is the last rank that has a prize.</div>' +
+      '<div id="fPrizes"></div><button class="btn small" id="fAddPrize" style="margin-top:8px">+ Add prize</button></div>' +
       '</div><div class="row" style="margin-top:16px;justify-content:flex-end">' + (isNew ? '' : '<button class="btn danger" id="fDel">Delete</button>') +
       '<button class="btn primary" id="fSave">' + (isNew ? 'Start contest' : 'Save changes') + '</button></div>' +
       '<p class="hint">Players see changes within a minute. Scores count only while the contest is Live and between its dates.</p>';
     $('fStatus').value = c ? c.status : 'live';
+    // prize rows (kept here until Save)
+    var P = (c && c.prizes ? c.prizes : []).map(function (x) { return { from: x.from, to: x.to, name: x.name || '', img: x.img || null }; });
+    function syncWinners() {
+      var last = P.reduce(function (m, x) { return Math.max(m, +x.to || 0); }, 0);
+      $('fWin').disabled = last > 0; if (last > 0) $('fWin').value = last;
+    }
+    function drawPrizes() {
+      $('fPrizes').innerHTML = P.length ? P.map(function (x, i) {
+        return '<div class="prize-row"><div><label class="f">From rank</label><input type="number" min="1" max="100" data-k="from" data-i="' + i + '" value="' + esc(x.from) + '"></div>' +
+          '<div><label class="f">To rank</label><input type="number" min="1" max="100" data-k="to" data-i="' + i + '" value="' + esc(x.to) + '"></div>' +
+          '<div><label class="f">Prize</label><input type="text" maxlength="24" data-k="name" data-i="' + i + '" value="' + esc(x.name) + '" placeholder="e.g. Cycle"></div>' +
+          (x.img ? '<img src="' + esc(x.img) + '" alt="">' : '<div class="noimg">no photo</div>') +
+          '<div><input type="file" accept="image/*" data-up="' + i + '" class="hide"><button class="btn small" data-pick="' + i + '">' + (x.img ? 'Change photo' : 'Upload photo') + '</button></div>' +
+          '<button class="btn small danger" data-del="' + i + '">Remove</button></div>';
+      }).join('') : '<div class="hint">No prizes by rank yet: the game uses the Prize text above for every winner.</div>';
+      $('fPrizes').querySelectorAll('input[data-k]').forEach(function (inp) { inp.oninput = function () {
+        var x = P[+inp.dataset.i]; x[inp.dataset.k] = inp.dataset.k === 'name' ? inp.value : Math.round(+inp.value); syncWinners();
+      }; });
+      $('fPrizes').querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { P.splice(+b.dataset.del, 1); drawPrizes(); }; });
+      $('fPrizes').querySelectorAll('[data-pick]').forEach(function (b) { b.onclick = function () { $('fPrizes').querySelector('[data-up="' + b.dataset.pick + '"]').click(); }; });
+      $('fPrizes').querySelectorAll('[data-up]').forEach(function (inp) { inp.onchange = async function () {
+        var file = inp.files && inp.files[0]; if (!file) return;
+        try { toast('Uploading photo...'); P[+inp.dataset.up].img = await uploadPrize(file); drawPrizes(); toast('Photo uploaded'); } catch (e) { fail(e); }
+      }; });
+      syncWinners();
+    }
+    $('fAddPrize').onclick = function () {
+      var last = P.reduce(function (m, x) { return Math.max(m, +x.to || 0); }, 0);
+      P.push({ from: last + 1, to: last + 1, name: '', img: null }); drawPrizes();
+    };
+    drawPrizes();
     function endTxt() { var s = new Date($('fStart').value), n = +$('fDays').value || 1; $('fEnd').textContent = isNaN(s) ? '' : 'Ends ' + when(new Date(s.getTime() + n * 86400000).toISOString()); }
     $('fStart').oninput = $('fDays').oninput = endTxt; endTxt();
     $('fSave').onclick = async function () {
       var s = new Date($('fStart').value), n = Math.round(+$('fDays').value), w = Math.round(+$('fWin').value);
+      // prize rows: whole ranks, from <= to, no overlaps, every row named
+      var ps = P.slice().sort(function (a, b) { return a.from - b.from; });
+      for (var k = 0; k < ps.length; k++) {
+        var x = ps[k];
+        if (!(x.from >= 1 && x.to >= x.from && x.to <= 100)) { toast('Prize ranks: "From" must be 1 or more and not after "To"'); return; }
+        if (!String(x.name || '').trim()) { toast('Give every prize a name'); return; }
+        if (k && x.from <= ps[k - 1].to) { toast('Two prizes cover the same rank ' + x.from); return; }
+      }
+      if (ps.length) w = ps[ps.length - 1].to;
       if (isNaN(s) || !(n >= 1 && n <= 60) || !(w >= 1 && w <= 100)) { toast('Check the start, days and winners'); return; }
       var row = { game_id: S.game.id, title: $('fTitle').value.trim() || 'Contest', starts_at: s.toISOString(), ends_at: new Date(s.getTime() + n * 86400000).toISOString(),
-                  winners: w, prize: $('fPrize').value.trim().toUpperCase() || 'A PRIZE', status: $('fStatus').value };
+                  winners: w, prize: $('fPrize').value.trim().toUpperCase() || 'A PRIZE', status: $('fStatus').value,
+                  prizes: ps.map(function (x) { return { from: x.from, to: x.to, name: String(x.name).trim().toUpperCase(), img: x.img || null }; }) };
       try {
         if (row.status === 'live') {
           var clash = S.contests.filter(function (x) { return (!c || x.id !== c.id) && x.status === 'live' && Date.parse(x.starts_at) < Date.parse(row.ends_at) && Date.parse(x.ends_at) > Date.parse(row.starts_at); });
@@ -320,6 +368,30 @@
     };
   }
 
+  // Prize photo: shrunk to at most 320 px (WebP) so players download little, stored in the public "prizes" bucket.
+  function shrink(file) {
+    return new Promise(function (res, rej) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var k = Math.min(1, 320 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+        cv.toBlob(function (b) { b ? res(b) : rej(new Error('could not read the photo')); }, 'image/webp', 0.85);
+      };
+      img.onerror = function () { rej(new Error('not a photo')); }; img.src = url;
+    });
+  }
+  async function uploadPrize(file) {
+    var blob = await shrink(file), path = S.game.id + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.webp';
+    await q(sb.storage.from('prizes').upload(path, blob, { contentType: 'image/webp', upsert: false }));
+    return sb.storage.from('prizes').getPublicUrl(path).data.publicUrl;
+  }
+  function prizeFor(c, rank) {
+    var list = (c && c.prizes) || [];
+    for (var i = 0; i < list.length; i++) if (rank >= list[i].from && rank <= list[i].to) return list[i];
+    return null;
+  }
+
   // Leaderboard: rank, remove from winners, block, gift sent, check a run, CSV
   async function paneBoard() {
     var pane = $('pane'), c = S.contest;
@@ -328,7 +400,7 @@
     pane.innerHTML = '<div class="card"><div class="row" style="margin-bottom:12px"><select id="bSel" style="max-width:320px">' + opts + '</select>' + statePill(c) +
       '<span class="grow"></span><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="bOut"' + (S.showOut ? ' checked' : '') + '>Show removed</label>' +
       '<button class="btn small" id="bCsv">Download winners (CSV)</button><button class="btn small" id="bRef">Refresh</button></div>' +
-      '<p class="hint" style="margin:-4px 0 12px">Top ' + c.winners + ' win ' + esc(c.prize) + '. Removing a player gives their place to the next one.' +
+      '<p class="hint" style="margin:-4px 0 12px">Top ' + c.winners + ' win ' + ((c.prizes || []).length ? 'the prizes shown' : esc(c.prize)) + '. Removing a player gives their place to the next one.' +
       (cState(c) === 'ended' ? ' Winners see their claim code in the game and have 7 days to fill the form. Match the code in your Google Sheet, then tick "got it".' : '') + '</p>' +
       '<div class="scroll" id="bTbl"><div class="empty">Loading...</div></div></div>';
     $('bSel').onchange = function () { S.contest = S.contests.filter(function (x) { return x.id === +$('bSel').value; })[0]; openGame(S.game, 'board'); };
@@ -341,16 +413,18 @@
       var live = rows.filter(function (r) { return r.rank != null; }), out = rows.filter(function (r) { return r.rank == null; });
       var show = S.showOut ? live.concat(out) : live;
       $('bCsv').onclick = function () {
-        var lines = [['rank', 'nickname', 'score', 'reached', 'device', 'claim_code', 'claim_until', 'address_received', 'gift_sent']].concat(live.filter(function (r) { return r.rank <= c.winners; }).map(function (r) {
-          return [r.rank, r.nickname, r.best_score, r.best_at, r.device, r.claim_code || '', r.claim_until || '', r.address_received ? 'yes' : 'no', r.gift_sent ? 'yes' : 'no']; }));
+        var lines = [['rank', 'nickname', 'prize', 'score', 'reached', 'device', 'claim_code', 'claim_until', 'address_received', 'gift_sent']].concat(live.filter(function (r) { return r.rank <= c.winners; }).map(function (r) {
+          var pz = prizeFor(c, r.rank);
+          return [r.rank, r.nickname, '"' + String(pz ? pz.name : c.prize).replace(/"/g, '""') + '"', r.best_score, r.best_at, r.device, r.claim_code || '', r.claim_until || '', r.address_received ? 'yes' : 'no', r.gift_sent ? 'yes' : 'no']; }));
         var blob = new Blob([lines.map(function (l) { return l.join(','); }).join('\n')], { type: 'text/csv' });
         var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (c.title || 'contest').replace(/\W+/g, '_') + '_winners.csv'; a.click();
       };
       if (!show.length) { $('bTbl').innerHTML = '<div class="empty">No scores yet.</div>'; return; }
-      $('bTbl').innerHTML = '<table class="tbl"><tr><th>#</th><th>Player</th><th>Score</th><th>Reached</th><th>Games</th><th>Status</th>' + (ended ? '<th>Claim code</th><th>Address</th>' : '') + '<th>Gift sent</th><th></th></tr>' + show.map(function (r) {
+      $('bTbl').innerHTML = '<table class="tbl"><tr><th>#</th><th>Player</th><th>Score</th><th>Reached</th><th>Games</th><th>Status</th><th>Prize</th>' + (ended ? '<th>Claim code</th><th>Address</th>' : '') + '<th>Gift sent</th><th></th></tr>' + show.map(function (r) {
         var win = r.rank != null && r.rank <= c.winners, st = r.blocked ? '<span class="pill bad">Blocked</span>' : (r.disqualified ? '<span class="pill bad" title="' + esc(r.dq_reason || '') + '">Removed</span>' : (win ? '<span class="pill gold">Winner</span>' : ''));
         return '<tr class="' + (win ? 'win' : '') + (r.rank == null ? ' out' : '') + '"><td><b>' + (r.rank || '-') + '</b></td><td><b>' + esc(r.nickname || '?') + '</b><div class="mono">' + esc(r.device) + '</div></td><td><b>' + r.best_score + '</b></td>' +
           '<td>' + when(r.best_at) + '</td><td>' + r.plays + '</td><td>' + st + '</td>' +
+          '<td style="white-space:nowrap">' + (win ? (function () { var pz = prizeFor(c, r.rank); return pz ? (pz.img ? '<img class="prize-thumb" src="' + esc(pz.img) + '" alt="">' : '') + esc(pz.name) : esc(c.prize); })() : '') + '</td>' +
           (ended ? '<td>' + (win && r.claim_code ? '<b class="mono" style="color:var(--ink);font-size:14px">' + esc(r.claim_code) + '</b><div class="hint">' + claimTxt(r) + '</div>' : '') + '</td>' +
                    '<td>' + (win && r.claim_code ? '<label class="row" style="gap:6px;flex-wrap:nowrap"><input type="checkbox" data-ad="' + r.player_id + '"' + (r.address_received ? ' checked' : '') + '>got it</label>' : '') + '</td>' : '') +
           '<td>' + (win ? '<input type="checkbox" data-g="' + r.player_id + '"' + (r.gift_sent ? ' checked' : '') + '>' : '') + '</td>' +
